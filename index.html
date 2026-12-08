@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>हिंदी सामान पर्ची — Live Sync</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Devanagari:wght@500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        html {
+            font-size: 18px;
+        }
+        body {
+            font-family: 'Noto Sans Devanagari', sans-serif;
+            margin: 0;
+            padding: 0;
+            -webkit-tap-highlight-color: transparent;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+    <!-- Compact Mobile/Tablet Header -->
+    <header class="sticky top-0 z-20 bg-slate-900 text-white px-4 py-3 shadow-sm flex items-center justify-between">
+        <h1 class="text-base font-extrabold tracking-wide">हिंदी सामान पर्ची</h1>
+        <span id="sync-status-pill" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-semibold">
+            <span class="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+            कनेक्ट हो रहा है...
+        </span>
+    </header>
+
+    <!-- Active Bill Tabs -->
+    <div id="hindi-bill-tabs" class="bg-white border-b border-slate-200 px-3 py-2.5 flex items-center gap-2 overflow-x-auto shrink-0">
+        <!-- Bill tabs injected dynamically -->
+    </div>
+
+    <!-- Main Mobile/Tablet Item Checklist -->
+    <main class="flex-1 p-3 sm:p-5 max-w-2xl w-full mx-auto space-y-2.5">
+        <div id="hindi-items-list" class="space-y-2.5">
+            <div class="py-16 text-center text-slate-400 text-sm">
+                डेटा लोड हो रहा है...
+            </div>
+        </div>
+    </main>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, collection, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ==========================================
+        // FIREBASE CONFIGURATION (SAME AS BILLFLOW)
+        // ==========================================
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'invoiceking-7790b';
+        const firebaseConfig = typeof __firebase_config !== 'undefined'
+            ? JSON.parse(__firebase_config)
+            : {
+                apiKey: "AIzaSyDXoqW_Ly3udbN0NLG1IL-WXHq9jLzVGBg",
+                authDomain: "invoiceking-7790b.firebaseapp.com",
+                projectId: "invoiceking-7790b",
+                storageBucket: "invoiceking-7790b.firebasestorage.app",
+                messagingSenderId: "845294200460",
+                appId: "1:845294200460:web:4a074862a9f8741ec7fda9"
+            };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        let productCatalog = [];
+        let billSessions = [];
+        let selectedSessionId = null;
+
+        // Tracks "given" checkbox status per bill session & item key
+        const givenItemsMap = {};
+
+        // ==========================================
+        // PHONETIC FALLBACK TRANSLITERATOR
+        // ==========================================
+        const HINDI_WORD_DICT = {
+            dhaniya: 'धनिया', dhania: 'धनिया', haldi: 'हल्दी', mirch: 'मिर्च', mirchi: 'मिर्ची',
+            jeera: 'जीरा', jira: 'जीरा', chawal: 'चावल', atta: 'आटा', aata: 'आटा',
+            maida: 'मैदा', suji: 'सूजी', sooji: 'सूजी', besan: 'बेसन', dal: 'दाल', daal: 'दाल',
+            moong: 'मूंग', masoor: 'मसूर', toor: 'तूर', arhar: 'अरहर', chana: 'चना',
+            rajma: 'राजमा', kabuli: 'काबुली', matar: 'मटर', aloo: 'आलू', aalu: 'आलू',
+            pyaz: 'प्याज', pyaaz: 'प्याज', tamatar: 'टमाटर', adrak: 'अदरक', lahsun: 'लहसुन',
+            namak: 'नमक', cheeni: 'चीनी', chini: 'चीनी', shakkar: 'शक्कर', gud: 'गुड़',
+            tel: 'तेल', ghee: 'घी', sarson: 'सरसों', nariyal: 'नारियल', badam: 'बादाम',
+            kaju: 'काजू', kishmish: 'किशमिश', akhrot: 'अखरोट', pista: 'पिस्ता',
+            elaichi: 'इलायची', laung: 'लौंग', dalchini: 'दालचीनी', kali: 'काली',
+            lal: 'लाल', hari: 'हरी', peeli: 'पीली', safed: 'सफेद', sabut: 'साबुत',
+            pisi: 'पिसी', desi: 'देसी', basmati: 'बासमती', poha: 'पोहा', makhana: 'मखाना',
+            sabudana: 'साबूदाना', ajwain: 'अजवाइन', saunf: 'सौंफ', methi: 'मेथी',
+            hing: 'हींग', rai: 'राई', til: 'तिल', chai: 'चाय', patti: 'पत्ती',
+            doodh: 'दूध', dahi: 'दही', paneer: 'पनीर', sabun: 'साबुन', surf: 'सर्फ',
+            agarbatti: 'अगरबत्ती', kapoor: 'कपूर', biscuit: 'बिस्कुट', namkeen: 'नमकीन',
+            papad: 'पापड़', achar: 'अचार', honey: 'शहद', shahad: 'शहद'
+        };
+
+        const VOWELS = {
+            aa: ['आ', 'ा'], a: ['अ', ''], ee: ['ई', 'ी'], ii: ['ई', 'ी'], i: ['इ', 'ि'],
+            oo: ['ऊ', 'ू'], uu: ['ऊ', 'ू'], u: ['उ', 'ु'], ai: ['ऐ', 'ै'], e: ['ए', 'े'],
+            au: ['औ', 'ौ'], o: ['ओ', 'ो']
+        };
+
+        const CONSONANTS = {
+            ksh: 'क्ष', gya: 'ज्ञ', shr: 'श्र', kh: 'ख', gh: 'घ', chh: 'छ', ch: 'च',
+            jh: 'झ', th: 'थ', dh: 'ध', ph: 'फ', bh: 'भ', sh: 'श', k: 'क', g: 'ग',
+            c: 'क', j: 'ज', t: 'ट', d: 'ड', n: 'न', p: 'प', f: 'फ', b: 'ब', m: 'म',
+            y: 'य', r: 'र', l: 'ल', v: 'व', w: 'व', s: 'स', h: 'ह', z: 'ज़'
+        };
+
+        function fallbackToHindi(text) {
+            if (!text) return '';
+            return text.split(/(\s+|[()\-/,&.+]+)/).map(word => {
+                if (!/^[a-zA-Z]+$/.test(word)) return word;
+                const lower = word.toLowerCase();
+                if (HINDI_WORD_DICT[lower]) return HINDI_WORD_DICT[lower];
+                let out = '', i = 0;
+                const findKey = (obj, pos) => Object.keys(obj).sort((a, b) => b.length - a.length).find(k => lower.startsWith(k, pos));
+                while (i < lower.length) {
+                    const ck = findKey(CONSONANTS, i);
+                    if (ck) {
+                        out += CONSONANTS[ck];
+                        i += ck.length;
+                        const vk = findKey(VOWELS, i);
+                        if (vk) { out += VOWELS[vk][1]; i += vk.length; }
+                        else if (i < lower.length && findKey(CONSONANTS, i)) out += '्';
+                    } else {
+                        const vk = findKey(VOWELS, i);
+                        if (vk) { out += VOWELS[vk][0]; i += vk.length; }
+                        else { out += word[i]; i += 1; }
+                    }
+                }
+                return out;
+            }).join('');
+        }
+
+        function formatUnitInHindi(unit) {
+            const u = (unit || 'kg').toLowerCase().trim();
+            const map = {
+                kg: 'किलो',
+                g: 'ग्राम',
+                l: 'लीटर',
+                ml: 'मि.ली.',
+                quintal: 'क्विंटल',
+                unit: 'नग'
+            };
+            return map[u] || unit;
+        }
+
+        function getItemHindiName(item) {
+            const catMatch = productCatalog.find(
+                p => (item.productId && p.id === item.productId) || (p.name === item.name && p.type === item.type)
+            );
+            const baseHindi = (item.nameHindi || catMatch?.nameHindi || fallbackToHindi(item.name || '')).trim();
+            let rawTypeHindi = (item.typeHindi || catMatch?.typeHindi || catMatch?.brandHindi || '').trim();
+            rawTypeHindi = rawTypeHindi.replace(/\(per\s+[^)]+\)/gi, '').trim();
+
+            if (!rawTypeHindi && catMatch?.brand) {
+                rawTypeHindi = fallbackToHindi(catMatch.brand);
+            }
+            return rawTypeHindi ? `${baseHindi} (${rawTypeHindi})` : baseHindi;
+        }
+
+        function toggleItemGiven(checkKey) {
+            givenItemsMap[checkKey] = !givenItemsMap[checkKey];
+            renderActiveHindiSlip();
+        }
+
+        function selectHindiBillTab(sessionId) {
+            selectedSessionId = sessionId;
+            renderBillTabs();
+            renderActiveHindiSlip();
+        }
+
+        function renderBillTabs() {
+            const container = document.getElementById('hindi-bill-tabs');
+            if (!container) return;
+
+            if (billSessions.length === 0) {
+                container.innerHTML = `<span class="text-xs text-slate-500">कोई सक्रिय बिल नहीं है</span>`;
+                return;
+            }
+
+            if (!billSessions.some(s => s.id === selectedSessionId)) {
+                selectedSessionId = billSessions[0].id;
+            }
+
+            container.innerHTML = billSessions.map(session => {
+                const isActive = session.id === selectedSessionId;
+                const count = (session.items || []).length;
+                return `
+                    <button
+                        type="button"
+                        onclick="selectHindiBillTab('${session.id}')"
+                        class="shrink-0 px-4 py-2 rounded-xl text-sm font-bold transition-colors flex items-center gap-2 cursor-pointer ${
+                            isActive
+                                ? 'bg-indigo-600 text-white shadow-xs'
+                                : 'bg-slate-100 text-slate-700 border border-slate-300'
+                        }"
+                    >
+                        <span>बिल #${session.labelNumber || 1}</span>
+                        <span class="px-2 py-0.5 rounded-full text-xs ${
+                            isActive ? 'bg-black/25 text-white' : 'bg-white text-slate-700'
+                        }">${count}</span>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function renderActiveHindiSlip() {
+            const session = billSessions.find(s => s.id === selectedSessionId) || billSessions[0];
+            const listContainer = document.getElementById('hindi-items-list');
+            const items = session?.items || [];
+
+            if (items.length === 0) {
+                listContainer.innerHTML = `
+                    <div class="bg-white rounded-2xl border border-slate-200 py-16 px-4 text-center text-slate-400 text-sm">
+                        बिल में अभी कोई सामान नहीं जोड़ा गया है।
+                    </div>
+                `;
+                return;
+            }
+
+            listContainer.innerHTML = items.map((item, idx) => {
+                const hindiName = getItemHindiName(item);
+                const qtyText = `${item.qty} ${formatUnitInHindi(item.weightUnit)}`;
+                const checkKey = `${session.id}__${item.productId || item.name}__${item.type}__${idx}`;
+                const isGiven = !!givenItemsMap[checkKey];
+
+                return `
+                    <label
+                        onclick="toggleItemGiven('${checkKey.replace(/'/g, "\\'")}')"
+                        class="flex items-center justify-between gap-3 p-4 rounded-2xl border-2 transition-all cursor-pointer select-none ${
+                            isGiven
+                                ? 'bg-emerald-50/80 border-emerald-400 opacity-75'
+                                : 'bg-white border-slate-200 shadow-2xs active:scale-[0.99]'
+                        }"
+                    >
+                        <div class="flex items-center gap-3.5 min-w-0">
+                            <input
+                                type="checkbox"
+                                ${isGiven ? 'checked' : ''}
+                                onclick="event.stopPropagation(); toggleItemGiven('${checkKey.replace(/'/g, "\\'")}')"
+                                class="w-6 h-6 rounded-lg border-2 border-slate-300 text-emerald-600 focus:ring-emerald-500 shrink-0 cursor-pointer"
+                            >
+                            <span class="text-lg font-extrabold leading-snug break-words ${
+                                isGiven ? 'line-through text-slate-500' : 'text-slate-900'
+                            }">
+                                ${hindiName}
+                            </span>
+                        </div>
+
+                        <span class="shrink-0 px-3 py-1.5 rounded-xl text-base font-extrabold whitespace-nowrap ${
+                            isGiven
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-indigo-50 text-indigo-700'
+                        }">
+                            ${qtyText}
+                        </span>
+                    </label>
+                `;
+            }).join('');
+        }
+
+        window.selectHindiBillTab = selectHindiBillTab;
+        window.toggleItemGiven = toggleItemGiven;
+
+        // ==========================================
+        // LIVE FIREBASE SYNC
+        // ==========================================
+        async function startHindiSlipSync() {
+            try {
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                onAuthStateChanged(auth, (user) => {
+                    if (!user) return;
+
+                    const pill = document.getElementById('sync-status-pill');
+                    pill.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-300 text-xs font-semibold';
+                    pill.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-400"></span>लाइव सिंक`;
+
+                    onSnapshot(
+                        collection(db, 'artifacts', appId, 'public', 'data', 'products'),
+                        (snap) => {
+                            productCatalog = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+                            renderActiveHindiSlip();
+                        }
+                    );
+
+                    onSnapshot(
+                        doc(db, 'artifacts', appId, 'users', user.uid, 'pos_state', 'bill_sessions'),
+                        (snap) => {
+                            if (snap.exists() && Array.isArray(snap.data().sessions)) {
+                                billSessions = snap.data().sessions;
+                            } else {
+                                billSessions = [];
+                            }
+                            renderBillTabs();
+                            renderActiveHindiSlip();
+                        }
+                    );
+                });
+            } catch (err) {
+                console.error('Firebase sync error:', err);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', startHindiSlipSync);
+    </script>
+</body>
+</html>
